@@ -946,6 +946,7 @@ def timer_start():
                (project_id, task and task["id"], datetime.now().isoformat(timespec="seconds"),
                 request.form.get("notes", "").strip()))
     db.commit()
+    flash("timer-title", "start")
     return redirect(url_for("index"))
 
 
@@ -983,6 +984,7 @@ def timer_pause():
     db.execute("UPDATE timer SET paused_at = ?, notes = ? WHERE id = 1 AND paused_at IS NULL",
                (datetime.now().isoformat(timespec="seconds"), request.form.get("notes", timer["notes"]).strip()))
     db.commit()
+    flash("timer-title", "start")
     return redirect(url_for("index"))
 
 
@@ -998,6 +1000,7 @@ def timer_resume():
                " WHERE id = 1 AND paused_at IS NOT NULL",
                (rest, request.form.get("notes", timer["notes"]).strip()))
     db.commit()
+    flash("timer-title", "start")
     return redirect(url_for("index"))
 
 
@@ -2909,18 +2912,28 @@ def find_port():
 def make_server(port):
     """A server that can be stopped, unlike app.run(). Call serve_forever() on
     it; app.config["QUIT"] should call its shutdown() from another thread."""
-    from werkzeug.serving import make_server as werkzeug_server
-    return werkzeug_server("127.0.0.1", port, app, threaded=True)
+    import socketserver
+    from werkzeug.serving import ThreadedWSGIServer
+
+    class LocalServer(ThreadedWSGIServer):
+        def server_bind(self):
+            """Python's version also looks up this computer's network name,
+            which IndiHours doesn't use. On a Mac that can be slow, and may be
+            why macOS asks to "find devices on local networks"."""
+            socketserver.TCPServer.server_bind(self)
+            self.server_name, self.server_port = self.server_address[:2]
+
+    return LocalServer("127.0.0.1", port, app)
 
 
 # --------------------------------------------------------------------------
 # Templates
 # --------------------------------------------------------------------------
 TEMPLATES = {
-"base.html": """<!doctype html>
+"base.html": """{% set msgs = get_flashed_messages(with_categories=true) %}<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{% block title %}IndiHours{% endblock %}</title>
+<title>{% for cat, m in msgs if cat != 'start' %}{{ 'Error: ' if cat == 'error' }}{{ m }} {% endfor %}{% if msgs|selectattr(0, 'equalto', 'start')|list %}{% block news %}{% endblock %}{% endif %}{% block title %}IndiHours{% endblock %}</title>
 <link rel="icon" href="{{ icon_url }}">
 <style>
  /* Colors. Text needs a contrast of 4.5:1 and field borders and focus outlines 3:1 (WCAG 2.2 AA),
@@ -2983,6 +2996,7 @@ TEMPLATES = {
  .muted { color:var(--muted); } .small { font-size:.875rem; }
  .flash { padding:.7rem 1rem; border-radius:8px; margin-bottom:1.2rem; background:var(--soft); } .flash.ok { background:var(--ok-soft); }
  .flash.error { background:var(--warn-soft); color:var(--warn); } .flash a { color:inherit; }
+ [tabindex="-1"]:focus { outline:none; }  /* only the page's starting point, never a control */
  .hello { margin-bottom:1.3rem; } .hello h1 { margin:0; } .hello p { margin:.15rem 0 0; color:var(--muted); }
  .timer { background:var(--panel); color:var(--panel-ink); display:flex; flex-direction:column; --focus:#fff; }
  .timer h2 { font-size:1.35rem; } .timer label, .timer .muted { color:var(--panel-muted); }
@@ -3047,9 +3061,9 @@ TEMPLATES = {
   </div></details>
  {% endif %}
 </nav>
-<main id="main" tabindex="-1">
+<main id="main" tabindex="-1" data-title="{{ self.title() }}"{% for cat, m in msgs if cat == 'start' %} data-start="{{ m }}"{% endfor %}>
 {% if conflict_files %}<div class="flash error"><strong>Sync conflict:</strong> Your sync service (such as OneDrive) made a separate copy of the database ({{ conflict_files|join(', ') }}), probably because changes were made on both computers before they synced. Entries saved in that copy are not shown here. Re-enter anything missing, then delete or move the copy to make this message go away.</div>{% endif %}
-{% with msgs = get_flashed_messages(with_categories=true) %}{% for cat, m in msgs %}<div class="flash {{ cat }}" role="{{ 'alert' if cat == 'error' else 'status' }}">{{ m }}</div>{% endfor %}{% endwith %}
+{% for cat, m in msgs if cat != 'start' %}<div class="flash {{ cat }}" tabindex="-1" role="{{ 'alert' if cat == 'error' else 'status' }}">{{ m }}</div>{% endfor %}
 {% block content %}{% endblock %}
 </main>
 <script>
@@ -3060,6 +3074,25 @@ document.querySelectorAll('.power').forEach(function (d) {
     if (e.key === 'Escape' && d.open) { d.open = false; d.querySelector('summary').focus(); }
   });
 });
+
+// After a change, the title begins with the message, because screen readers read the
+// title first. It goes back soon after, and before printing, which names PDFs after it.
+(function () {
+  function plain() { document.title = document.getElementById('main').dataset.title; }
+  setTimeout(plain, 15000);
+  window.addEventListener('beforeprint', plain);
+})();
+
+// After a change, the page starts at its message, or at the part named in data-start.
+// Otherwise keyboard and screen reader users would be sent back to the top every time.
+(function () {
+  function start() {
+    var at = document.querySelector('main > .flash[role]') || document.getElementById(document.getElementById('main').dataset.start);
+    if (at) at.focus({preventScroll: true});
+  }
+  start();
+  if (location.hash) window.addEventListener('load', start);  // jumping to a section clears the focus
+})();
 
 // Forms marked data-keep: if the server refuses what was typed, put it back
 // so nothing has to be typed again. Runs before the scripts below read the forms.
@@ -3274,9 +3307,9 @@ document.querySelectorAll('form.span-form').forEach(function (f) {
 {% endmacro %}
 
 {% macro billing_fields(client, business) %}{% set own = client.tax_rate is defined and client.tax_rate is not none %}
-<div class="row"><div style="flex:1 1 200px"><label for="f-billing_name">Billing name (blank to use the client name)</label><input name="billing_name" id="f-billing_name" value="{{ client.billing_name }}"></div>
- <div style="flex:1 1 200px"><label for="f-billing_email">Email</label><input name="billing_email" id="f-billing_email" value="{{ client.billing_email }}"></div></div>
-<div class="row"><div><label for="f-billing_address">Address</label><textarea name="billing_address" id="f-billing_address" rows="4">{{ client.billing_address }}</textarea></div></div>
+<div class="row"><div style="flex:1 1 200px"><label for="f-billing_name">Billing name (blank to use the client name)</label><input name="billing_name" autocomplete="off" id="f-billing_name" value="{{ client.billing_name }}"></div>
+ <div style="flex:1 1 200px"><label for="f-billing_email">Email</label><input name="billing_email" autocomplete="off" id="f-billing_email" value="{{ client.billing_email }}"></div></div>
+<div class="row"><div><label for="f-billing_address">Address</label><textarea name="billing_address" autocomplete="off" id="f-billing_address" rows="4">{{ client.billing_address }}</textarea></div></div>
 <div class="row"><div style="flex:0 1 260px"><label for="f-tax">Charge tax</label><select name="tax" id="f-tax" class="tax-choice">
   <option value="">Default rate ({% if business.tax_rate %}{{ business.tax_rate|plain_rate }}%{% else %}none set{% endif %})</option>
   <option value="other" {% if own and client.tax_rate %}selected{% endif %}>Another rate</option>
@@ -3611,6 +3644,7 @@ document.querySelectorAll('form.span-form').forEach(function (f) {
 
 "index.html": """{% extends 'base.html' %}{% import 'macros.html' as m %}
 {% block title %}Today - IndiHours{% endblock %}
+{% block news %}{% if timer %}{{ 'On a break' if timer.paused_at else 'Timer running' }}: {{ work_name(timer.project_name, timer.task_name) }}. {% endif %}{% endblock %}
 {% block content %}
 <div class="hello"><h1>{{ greeting }}</h1><p>{{ today_name }}{% if recent %}. {% if totals.today %}{{ totals.today|hm }} logged so far today.{% else %}Nothing logged yet today, so it's a fresh start.{% endif %}{% endif %}</p></div>
 {% if steps %}
@@ -3632,7 +3666,7 @@ document.querySelectorAll('form.span-form').forEach(function (f) {
 <div class="grid">
  <section class="timer" aria-labelledby="timer-title">
   {% if timer %}
-   <h2 id="timer-title">{{ work_name(timer.project_name, timer.task_name) }} <span class="small muted">{{ timer.client_name }}</span></h2>
+   <h2 id="timer-title" tabindex="-1"><span class="sr">{{ 'On a break:' if timer.paused_at else 'Timer running:' }}</span> {{ work_name(timer.project_name, timer.task_name) }} <span class="small muted">{{ timer.client_name }}</span></h2>
    {% if timer.paused_at %}<p class="break"><span class="cup" aria-hidden="true">☕</span> On a break since {{ timer.paused_at|clock }}{% if timer.paused_at[:10] != today %}, {{ timer.paused_at[:10]|nicedate }}{% endif %}</p>{% endif %}
    <div class="clock {{ 'muted' if timer.paused_at }}" id="clock" role="timer" data-elapsed="{{ elapsed }}" {% if timer.paused_at %}data-paused{% endif %}>{{ '%d:%02d:%02d'|format(elapsed // 3600, elapsed // 60 % 60, elapsed % 60) }}</div>
    <form method="post" action="{{ url_for('timer_stop') }}" id="stop-form">
@@ -3886,7 +3920,7 @@ document.querySelectorAll('form.span-form').forEach(function (f) {
 <div class="grid">
  <div class="card"><h2>Add a client</h2>
   <form method="post" action="{{ url_for('client_new') }}" data-keep>
-   <div class="row"><div><label for="client-name">Client name</label><input name="name" id="client-name" required></div></div>
+   <div class="row"><div><label for="client-name">Client name</label><input name="name" id="client-name" autocomplete="off" required></div></div>
    <details class="more"><summary>Billing address, email and tax for invoices (optional)</summary>
     {{ m.billing_fields({}, business) }}</details>
    <button>Add client</button>
@@ -3897,7 +3931,7 @@ document.querySelectorAll('form.span-form').forEach(function (f) {
   <form method="post" action="{{ url_for('project_new') }}" data-keep>
    <div class="row">
     <div><label for="f-client_id">Client</label><select name="client_id" id="f-client_id" required>{% for c in active_clients %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}</select></div>
-    <div><label for="f-name">Project name</label><input name="name" id="f-name" required></div>
+    <div><label for="f-name">Project name</label><input name="name" id="f-name" required autocomplete="off"></div>
     <div style="flex-basis:110px"><label for="f-default_rate">Default rate ($/hr)</label><input name="default_rate" id="f-default_rate" required></div>
     <div style="flex:0 1 160px"><label for="f-default_billable">Billable by default</label>{{ m.yes_no('default_billable', 1, id='f-default_billable') }}</div>
    </div>
@@ -3929,7 +3963,7 @@ document.querySelectorAll('form.span-form').forEach(function (f) {
 <h1>Edit client</h1>
 <div class="card narrow">
  <form method="post" data-keep>
-  <div class="row"><div><label for="f-name">Client name</label><input name="name" id="f-name" value="{{ client.name }}" required></div></div>
+  <div class="row"><div><label for="f-name">Client name</label><input name="name" id="f-name" value="{{ client.name }}" autocomplete="off" required></div></div>
   <h2 style="margin-top:1.2rem">Billing details for invoices (optional)</h2>
   {{ m.billing_fields(client, business) }}
   <div class="row"><div><label style="display:flex;gap:.5rem;align-items:center"><input type="checkbox" name="active" value="1" {% if client.active %}checked{% endif %}> Active (uncheck to archive and hide its projects from pickers)</label></div></div>
@@ -3950,7 +3984,7 @@ document.querySelectorAll('form.span-form').forEach(function (f) {
  <form method="post">
   <div class="row">
    <div><label for="f-client_id">Client</label><select name="client_id" id="f-client_id" required>{% for c in clients %}<option value="{{ c.id }}" {% if c.id == project.client_id %}selected{% endif %}>{{ c.name }}</option>{% endfor %}</select></div>
-   <div><label for="f-name">Project name</label><input name="name" id="f-name" value="{{ project.name }}" required></div>
+   <div><label for="f-name">Project name</label><input name="name" id="f-name" value="{{ project.name }}" autocomplete="off" required></div>
   </div>
   <div class="row"><div style="flex:0 1 160px"><label for="f-default_rate">Default rate ($/hr)</label><input name="default_rate" id="f-default_rate" value="{{ '%.2f'|format(project.default_rate) }}" required></div>
    <div style="flex:0 1 160px"><label for="f-default_billable">Billable by default</label>{{ m.yes_no('default_billable', project.default_billable, id='f-default_billable') }}</div></div>
@@ -3971,7 +4005,7 @@ document.querySelectorAll('form.span-form').forEach(function (f) {
  <h2 id="tasks-title">Tasks (optional)</h2>
  <p class="muted">Split this project into tasks or deliverables, such as the ones in your contract. You can then log time to each, and invoices have a line for each. For a fixed-price task, set Billable to No, and its hours are tracked but never charged.</p>
  <form method="post" action="{{ url_for('task_new', project_id=project.id) }}" class="row">
-  <div style="flex:2 1 220px"><label for="new-name">New task</label><input name="name" id="new-name" required></div>
+  <div style="flex:2 1 220px"><label for="new-name">New task</label><input name="name" id="new-name" autocomplete="off" required></div>
   <div style="flex:0 1 210px"><label for="new-rate">Rate, blank for the project's</label><input name="rate" id="new-rate" inputmode="decimal" placeholder="{{ '%.2f'|format(project.default_rate) }}"></div>
   <div style="flex:0 1 170px"><label for="new-billable">Billable</label>{{ task_billable(None, id='new-billable') }}</div>
   <div style="flex:0 0 auto"><button>Add task</button></div>
@@ -4273,7 +4307,7 @@ document.querySelectorAll('form.span-form').forEach(function (f) {
  </div>
  {% if invoice.draft %}<p class="small muted" style="margin-bottom:0">This draft always shows the latest version of the work on it. Nothing is locked until you mark it as sent.</p>
  {% else %}
- <p class="small muted" style="margin-bottom:0">To save a PDF, choose <b>Save as PDF</b> as the printer. Turn off <b>Headers and footers</b> there to leave out the web address.</p>
+ <p class="small muted" style="margin-bottom:0">To save a PDF, click <b>Print or save as PDF</b>, then choose <b>Save as PDF</b> as the printer. In Safari, it's in the <b>PDF</b> menu at the bottom of the print window. Turn off <b>Headers and footers</b> there to leave out the web address.</p>
  <p class="small muted" style="margin-bottom:0">{% if status == 'paid' %}This invoice is paid and locked. To change it, mark it as unpaid, then click Back to draft.{% else %}This invoice is locked. To change anything on it, click Back to draft first.{% endif %}</p>{% endif %}
 </div>
 <div class="card sheet" tabindex="0" role="region" aria-label="Invoice">

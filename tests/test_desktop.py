@@ -76,6 +76,22 @@ def test_probe_recognizes_running_indihours(db_path):
         server.shutdown()
 
 
+def test_starting_the_server_looks_up_no_network_names(db_path, monkeypatch):
+    """On a Mac, a lookup can be slow and may bring up a "find devices on local
+    networks" question, which IndiHours has no reason to ask."""
+    def lookup(*args):
+        raise AssertionError("looked up a network name")
+    for name in ("getfqdn", "gethostbyaddr", "gethostbyname", "gethostname"):
+        monkeypatch.setattr(socket, name, lookup)
+    server = tracker.make_server(0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        assert server.server_port != 0
+        assert tracker.probe(server.server_port) == "indihours"
+    finally:
+        server.shutdown()
+
+
 @pytest.mark.parametrize("states, expected", [
     (["free"] * 10, (5055, False)),
     (["busy", "free", "free"] + ["free"] * 7, (5056, False)),        # another program has 5055
