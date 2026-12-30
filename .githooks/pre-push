@@ -1,0 +1,32 @@
+#!/bin/sh
+# Run the tests before every push, so a failing change never reaches GitHub
+# (where each run costs Actions minutes). Turn it on once per clone:
+#
+#   git config core.hooksPath .githooks
+#
+# To push anyway in an emergency: git push --no-verify
+cd "$(git rev-parse --show-toplevel)" || exit 1
+
+for py in .venv/Scripts/python.exe .venv/bin/python python3 python; do
+    if command -v "$py" >/dev/null 2>&1 && "$py" -c "import pytest" >/dev/null 2>&1; then
+        echo "pre-push: running tests with $py"
+        logs=$(mktemp -d) || exit 1
+        trap 'rm -rf "$logs"' EXIT
+        # Each file gets its own pytest, up to 8 at a time. xargs fails if any of them does.
+        if find tests -name 'test_*.py' | PY="$py" LOGS="$logs" xargs -P 8 -I {} sh -c '
+            log="$LOGS/$(echo "$1" | tr / _).log"
+            if "$PY" -m pytest -q -p no:cacheprovider "$1" >"$log" 2>&1; then
+                echo "  $1: $(tail -n 1 "$log")"
+            else
+                echo "  $1: FAILED"; mv "$log" "$log.failed"; exit 1
+            fi' sh {} && [ -n "$(ls "$logs")" ]; then
+            exit 0
+        fi
+        cat "$logs"/*.failed 2>/dev/null
+        echo "pre-push: tests failed, so nothing was pushed. Fix them, or push with --no-verify."
+        exit 1
+    fi
+done
+
+echo "pre-push: couldn't find a Python with pytest installed. Run: pip install -r requirements-dev.txt"
+exit 1

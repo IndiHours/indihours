@@ -1,0 +1,4 @@
+flask>=3.0
+# Tray icon for the desktop app (launcher.py). Not needed for `python app.py`.
+pystray>=0.19
+pillow>=10

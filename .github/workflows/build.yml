@@ -1,0 +1,131 @@
+# Builds the Windows installer and the Mac disk image, and checks that each
+# built app starts, serves its pages, and quits. The unit tests run in
+# tests.yml, so they aren't repeated here.
+#
+# - Pull request that touches packaging: Windows only (Mac minutes cost about
+#   10x). Download the installer from the run's "Artifacts" section.
+# - Version tag such as v0.1.0: Windows and Mac, then a draft GitHub release
+#   with both files attached. Review it, then click Publish.
+# - "Run workflow" on the Actions tab: any branch, Mac included unless unticked.
+name: Build installers
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - "packaging/**"
+      - "launcher.py"
+      - "requirements*.txt"
+      - ".github/workflows/build.yml"
+  workflow_dispatch:
+    inputs:
+      include_mac:
+        description: "Also build the Mac app (uses about 10x the minutes)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+# A newer push to the same pull request cancels the older run. Tag builds
+# always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON((github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.include_mac)) && '["windows-latest"]' || '["windows-latest", "macos-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30  # GitHub's default is 6 hours
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - name: Install build tools
+        run: python -m pip install -r requirements-build.txt
+
+      - name: Read version
+        id: version
+        shell: bash
+        run: |
+          echo "version=$(python packaging/version.py)" >> "$GITHUB_OUTPUT"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            echo "binary=dist/IndiHours/IndiHours.exe" >> "$GITHUB_OUTPUT"
+          else
+            echo "binary=dist/IndiHours.app/Contents/MacOS/IndiHours" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check the tag matches app.py
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          if [ "$GITHUB_REF_NAME" != "v${{ steps.version.outputs.version }}" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME doesn't match __version__ ${{ steps.version.outputs.version }} in app.py"
+            exit 1
+          fi
+
+      - name: Build the app
+        run: |
+          python packaging/make_icon.py
+          python -m PyInstaller --noconfirm --clean packaging/indihours.spec
+
+      - name: Smoke test the built app
+        timeout-minutes: 5
+        run: python packaging/smoke_test.py ${{ steps.version.outputs.binary }}
+
+      - name: Build the Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y
+          $iscc = Get-ChildItem "C:\Program Files*\Inno Setup*\ISCC.exe" | Select-Object -First 1
+          & $iscc.FullName "/DAppVersion=${{ steps.version.outputs.version }}" packaging\windows\IndiHours.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Test installing, updating and uninstalling
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        run: python packaging/windows/installer_test.py "dist/IndiHours-${{ steps.version.outputs.version }}-windows-setup.exe"
+
+      - name: Build the Mac disk image
+        if: runner.os == 'macOS'
+        run: sh packaging/mac/make_dmg.sh "${{ steps.version.outputs.version }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IndiHours-${{ steps.version.outputs.version }}-${{ runner.os }}
+          path: |
+            dist/IndiHours-*-windows-setup.exe
+            dist/IndiHours-*-mac.dmg
+          if-no-files-found: error
+          retention-days: 7  # artifacts count against storage; releases keep their own copy
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: installers
+          merge-multiple: true
+      - name: Create a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls installers/*-windows-setup.exe installers/*-mac.dmg  # both must be there
+          gh release create "$GITHUB_REF_NAME" installers/* \
+            --repo "$GITHUB_REPOSITORY" --draft --generate-notes \
+            --title "IndiHours ${GITHUB_REF_NAME#v}"
