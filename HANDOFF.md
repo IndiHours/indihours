@@ -135,7 +135,7 @@ Keep the installer's `AppId` the same forever, or updates will install beside th
 
 ## Homepage
 
-`site/` is the homepage: one HTML file and its pictures, with no scripts and nothing loaded from other websites. Its links to pictures are relative, so the folder works at any address. It isn't published yet. The download buttons name a version, so change them in `site/index.html` whenever you change `__version__` (`tests/test_site.py` checks this). The screenshots use made-up clients. Never use real data in them.
+`site/` is the homepage: one HTML file and its pictures, with no scripts and nothing loaded from other websites. Its links to pictures are relative, so the folder works at any address. To publish it, go to the Actions tab, choose **Publish homepage**, and click **Run workflow** (`.github/workflows/homepage.yml`). It publishes what's on `main` to GitHub Pages, and stops if a download button doesn't work, so publish the release first. The download buttons name a version, so change them in `site/index.html` whenever you change `__version__` (`tests/test_site.py` checks this). The screenshots use made-up clients. Never use real data in them.
 
 **Feedback** goes to a Tally form. Its address is on the homepage, in Settings > About, and in README.md and SECURITY.md, so change it in all four (`tests/test_site.py` checks they match).
 
