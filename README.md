@@ -95,7 +95,11 @@ Non-billable time counts toward your hours, but its amount is $0. The entry keep
 
 ## Backups
 
-Save a copy of `indihours.db` somewhere else now and then, and at least at year end, along with the entry-level CSV from Reports. Copy it while IndiHours isn't running. If the file is in a sync service such as OneDrive, its version history (right-click the file, then **Version history**) also covers most mistakes.
+Click **Back up now** in Settings now and then, and at least at year end. It saves a dated copy of everything in a folder you choose, and never deletes old ones. The safest place is off this computer, such as a USB drive or a synced folder. Settings also explains how to use a backup. At year end, keep the entry-level CSV from Reports too.
+
+Your data is yours to look after. We never see it, so we can't recover it for you. The file isn't encrypted, so protect your computer with a password.
+
+If the file is in a sync service such as OneDrive, its version history (right-click the file, then **Version history**) also covers most mistakes.
 
 When a new version changes how the database is organized, IndiHours first saves a copy next to it, with a name such as `indihours.db.before-v10.bak`, then updates the original. You can delete the copy once you've checked that everything is there.
 

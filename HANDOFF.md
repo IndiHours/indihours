@@ -76,6 +76,7 @@ Before any upgrade, `init_db()` saves a backup such as `indihours.db.before-v10.
 
   Every request that changes data must be a POST. GETs aren't checked, because browsers don't let other sites read the response. The secret key is random for each launch, so it's never the same for everyone who downloads the code.
 - **IndiHours only contacts itself.** `tests/test_only_itself.py` runs the real app and fails if it contacts anything else, looks up a network name (which can make a Mac ask for permission) or starts another program. Use `ask_running_copy()` to reach a running copy, because it skips proxies. The packaged app leaves out `ssl` and other unused parts, listed in `UNUSED` in `indihours.spec`. Take a part off that list if something new needs it.
+- **People are told about their data, not asked to agree.** The GPL already disclaims warranty and liability, says nobody has to accept it to run the program, and doesn't allow extra restrictions. So there's no terms page. Today shows `about_data()` until "Got it" is clicked (`welcomed` in `settings.json`, so once per computer), and Settings keeps it under About. If you change what it says, change the homepage's "Is my data secure?" too.
 - **Windows-safe date formatting.** Avoid `%-d` in `strftime`; use `fmt_date()` instead.
 
 ## Where to change things

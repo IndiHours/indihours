@@ -89,6 +89,23 @@ def save_settings(data):
     os.replace(tmp, settings_path())
 
 
+def saved_settings():
+    """The saved settings, or none if the file can't be read. Only for things that don't affect the data."""
+    try:
+        return read_settings()
+    except ValueError:
+        return {}
+
+
+def remember(**values):
+    """Add to the saved settings, but never write over a damaged file. Returns
+    without saving if that isn't possible, since nothing here is worth an error."""
+    try:
+        save_settings({**read_settings(), **values})
+    except (OSError, ValueError) as e:
+        print(f"Couldn't save to {settings_path()} ({e})")
+
+
 def same_folder(a, b):
     return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
 
@@ -925,7 +942,15 @@ def index():
     return render_template("index.html", greeting=greeting(datetime.now().hour), steps=[] if timer else setup_steps(),
                            today_name=f"{today.strftime('%A, %B')} {today.day}", timer=timer, elapsed=elapsed, projects=project_choices(),
                            tasks=task_choices(),
-                           today=today.isoformat(), totals=totals, recent=recent)
+                           today=today.isoformat(), totals=totals, recent=recent, welcome=not saved_settings().get("welcomed"))
+
+
+@app.post("/welcome")
+def welcome_done():
+    """Close the note about data that Today shows the first time on each computer."""
+    remember(welcomed=True)
+    flash("hello", "start")
+    return redirect(url_for("index"))
 
 
 @app.post("/timer/start")
@@ -2646,8 +2671,9 @@ def payments_csv():
 # --------------------------------------------------------------------------
 # Settings: data folder
 # --------------------------------------------------------------------------
-def clean_folder(raw):
-    """Turn what was typed or pasted into a usable folder path, or raise ValueError."""
+def clean_folder(raw, may_create=None):
+    """Turn what was typed or pasted into a usable folder path, or raise ValueError.
+    The folder must exist, unless it's the app's own or `may_create`."""
     folder = (raw or "").strip().strip('"').strip()  # "Copy as path" in File Explorer adds quotes
     if not folder:
         raise ValueError("Enter a folder.")
@@ -2656,9 +2682,12 @@ def clean_folder(raw):
         raise ValueError("Enter the folder's full path, for example one copied from File Explorer or Finder.")
     folder = os.path.normpath(folder)
     if not os.path.isdir(folder):
-        if not same_folder(folder, APP_DIR):
+        if not any(same_folder(folder, own) for own in (APP_DIR, may_create) if own):
             raise ValueError(f"{folder} doesn't exist. Create the folder first, then try again.")
-        os.makedirs(folder, exist_ok=True)
+        try:
+            os.makedirs(folder, exist_ok=True)
+        except OSError as e:
+            raise ValueError(f"IndiHours couldn't create {folder} ({e}). Choose another folder.")
     try:
         with tempfile.TemporaryFile(dir=folder):
             pass
@@ -2709,11 +2738,53 @@ def copy_database(src_path, dst_path):
         dst.close()
 
 
+def default_backup_dir():
+    # Not in Documents or on the desktop, where a Mac would ask for permission first.
+    return os.path.join(os.path.expanduser("~"), "IndiHours backups")
+
+
+def back_up(folder):
+    """Save a dated copy of the database in this folder and return its path."""
+    # The name must not start like the database's, or conflict_copies() could report it.
+    path = os.path.join(folder, f"Backup of IndiHours {datetime.now():%Y-%m-%d %H%M}.db")
+    # Copy under a temporary name, so an interrupted copy is never mistaken for a backup.
+    copy_database(DB_PATH, path + ".tmp")
+    conn = read_only(path + ".tmp")
+    try:
+        result = conn.execute("PRAGMA quick_check").fetchone()[0]
+    finally:
+        conn.close()
+    if result != "ok":
+        os.remove(path + ".tmp")
+        raise sqlite3.DatabaseError(f"the copy has a problem: {result}")
+    os.replace(path + ".tmp", path)
+    return path
+
+
+@app.post("/settings/backup")
+def settings_backup():
+    try:
+        folder = clean_folder(request.form.get("folder"), may_create=default_backup_dir())
+        if same_folder(folder, os.path.dirname(DB_PATH)):
+            raise ValueError("That's the folder your data is already in. Choose another one, so that losing the folder doesn't lose both.")
+        path = back_up(folder)
+    except ValueError as e:
+        flash(str(e), "error")
+    except (sqlite3.Error, OSError) as e:
+        flash(f"Couldn't save a backup ({e}). Your data hasn't changed.", "error")
+    else:
+        remember(backup_dir=folder, last_backup=datetime.now().isoformat(timespec="seconds"))
+        flash(f"Backup saved: {path}", "ok")
+    return redirect(url_for("settings", _anchor="backup"))
+
+
 @app.route("/settings")
 def settings():
     business = None if DATA_PROBLEM else business_details()
+    saved = saved_settings()
     return render_template("settings.html", db_path=DB_PATH, problem=DATA_PROBLEM, env_db=DB_ENV,
                            app_dir=APP_DIR, version=__version__, business=business,
+                           backup_dir=saved.get("backup_dir") or default_backup_dir(), last_backup=saved.get("last_backup"),
                            payments=[] if DATA_PROBLEM else payment_options(),
                            folder=os.path.dirname(DB_PATH) if DB_PATH else "",
                            is_default=bool(DB_PATH) and same_folder(os.path.dirname(DB_PATH), APP_DIR))
@@ -3230,7 +3301,17 @@ document.querySelectorAll('form.span-form').forEach(function (f) {
 {% block scripts %}{% endblock %}
 </body></html>""",
 
-"macros.html": """{% macro project_select(projects, selected=None, rate_target=None, id=None) %}
+"macros.html": """{# What people should know about their data. Shown on Today the first time, and in Settings. #}
+{% macro about_data() %}
+<ul>
+ <li>IndiHours keeps everything in one file on this computer, or in a folder you choose. We never see it, so we can't recover it for you.</li>
+ <li>Back it up now and then. There's a <a href="{{ url_for('settings', _anchor='backup') }}">Back up now</a> button in Settings.</li>
+ <li>The file isn't encrypted. Anyone who can use your computer account can open it, so protect your computer with a password.</li>
+ <li>IndiHours is free and comes with no warranty. Check your invoices and tax before you send them.</li>
+</ul>
+{% endmacro %}
+
+{% macro project_select(projects, selected=None, rate_target=None, id=None) %}
 <select name="project_id" {% if id %}id="{{ id }}"{% endif %} required class="project-select" {% if rate_target %}data-rate-target="{{ rate_target }}"{% endif %}>
  <option value="">Choose a project</option>
  {% for client, plist in projects|groupby('client_name') %}
@@ -3654,7 +3735,14 @@ document.querySelectorAll('form.span-form').forEach(function (f) {
 {% block title %}Today - IndiHours{% endblock %}
 {% block news %}{% if timer %}{{ 'On a break' if timer.paused_at else 'Timer running' }}: {{ work_name(timer.project_name, timer.task_name) }}. {% endif %}{% endblock %}
 {% block content %}
-<div class="hello"><h1>{{ greeting }}</h1><p>{{ today_name }}{% if recent %}. {% if totals.today %}{{ totals.today|hm }} logged so far today.{% else %}Nothing logged yet today, so it's a fresh start.{% endif %}{% endif %}</p></div>
+<div class="hello"><h1 id="hello" tabindex="-1">{{ greeting }}</h1><p>{{ today_name }}{% if recent %}. {% if totals.today %}{{ totals.today|hm }} logged so far today.{% else %}Nothing logged yet today, so it's a fresh start.{% endif %}{% endif %}</p></div>
+{% if welcome %}
+<section class="card" aria-labelledby="data-title">
+ <h2 id="data-title">Your data stays with you</h2>
+ {{ m.about_data() }}
+ <form method="post" action="{{ url_for('welcome_done') }}"><button class="ghost">Got it</button> <span class="small muted">You can read this again in Settings, under About.</span></form>
+</section>
+{% endif %}
 {% if steps %}
 <div class="card">
  <h2>Welcome to IndiHours. Let's get you set up.</h2>
@@ -4043,8 +4131,7 @@ document.querySelectorAll('form.span-form').forEach(function (f) {
 <div class="card narrow">
  <h2>Data folder</h2>
  {% if db_path and not problem %}
- <p>Your time is saved in <code>{{ db_path }}</code>{% if is_default %}, the default folder for this computer{% endif %}.
-  Back up this file now and then, for example at year end.</p>
+ <p>Your time is saved in <code>{{ db_path }}</code>{% if is_default %}, the default folder for this computer{% endif %}.</p>
  {% endif %}
  {% if env_db %}
  <p class="small muted">The file is set by the INDIHOURS_DB environment variable, so it can't be changed here.</p>
@@ -4066,6 +4153,24 @@ document.querySelectorAll('form.span-form').forEach(function (f) {
  {% endif %}
 </div>
 {% if business %}
+<div class="card narrow" id="backup">
+ <h2>Backups</h2>
+ <p>{% if last_backup %}Last backup from this computer: {{ last_backup[:10]|nicedate }} at {{ last_backup|clock }}.{% else %}You haven't made a backup from this computer yet.{% endif %}</p>
+ <form method="post" action="{{ url_for('settings_backup') }}" data-keep>
+  <div class="row">
+   <div><label for="f-backup">Save backups in</label><input name="folder" id="f-backup" value="{{ backup_dir }}" aria-describedby="backup-help" required></div>
+   <div style="flex:0 0 auto"><button>Back up now</button></div>
+  </div>
+ </form>
+ <p class="small muted" id="backup-help">Each backup is a dated copy of everything in IndiHours. The safest place is off this computer, such as a USB drive or a synced folder. IndiHours never deletes old backups.</p>
+ <details class="more" style="margin:0"><summary>How to use a backup</summary>
+  <ol class="small">
+   <li>Make a new folder and copy the backup into it.</li>
+   <li>Rename the copy to <code>indihours.db</code>.</li>
+   <li>Paste the new folder's path under Data folder at the top of this page, and click <b>Use this folder</b>.</li>
+  </ol>
+  <p class="small muted">The data you're using now stays where it is, so you can switch back.</p></details>
+</div>
 <div class="card narrow">
  <h2>Your details for invoices</h2>
  <form method="post" action="{{ url_for('settings_business') }}" data-keep>
@@ -4121,6 +4226,8 @@ document.querySelectorAll('form.span-form').forEach(function (f) {
  <p class="small">IndiHours {{ version }}</p>
  <p>Found a problem or have an idea? <a href="https://tally.so/r/Z9lYyz" target="_blank" rel="noopener noreferrer">Send feedback</a></p>
  <p class="small">It opens a form on tally.so. Nothing from IndiHours is sent with it, so please mention the version above.</p>
+ <h3>Your data stays with you</h3>
+ {{ m.about_data() }}
  <p class="small">IndiHours is free software under the <a href="https://www.gnu.org/licenses/gpl-3.0.html" target="_blank" rel="noopener noreferrer">GNU General Public License, version 3</a>. You can use, share and change it under those terms. It comes with no warranty. The source code is on <a href="https://github.com/IndiHours/indihours" target="_blank" rel="noopener noreferrer">GitHub</a>.</p>
 </div>
 {% endblock %}""",
