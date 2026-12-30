@@ -3,7 +3,7 @@
   python packaging/smoke_test.py dist/IndiHours/IndiHours.exe                  (Windows)
   python packaging/smoke_test.py dist/IndiHours.app/Contents/MacOS/IndiHours   (Mac)
 
-The app runs against a throwaway data folder, without a tray icon or browser.
+The app runs against a throwaway data folder, without opening a browser.
 """
 import json
 import os
@@ -42,7 +42,7 @@ def main(binary):
     home = tempfile.mkdtemp(prefix="indihours-smoke-")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("INDIHOURS_", "TIMETRACKER_"))}
     env.update(INDIHOURS_HOME=home, INDIHOURS_PORT=str(PORT))
-    proc = subprocess.Popen([os.path.abspath(binary), "--no-browser", "--no-tray"], env=env)
+    proc = subprocess.Popen([os.path.abspath(binary), "--no-browser"], env=env)
     try:
         for _ in range(120):  # the first start of a fresh build can be slow
             try:
@@ -61,11 +61,15 @@ def main(binary):
             assert get(path)[0] == 200, path
         assert os.path.exists(os.path.join(home, "indihours.db")), "no database in the data folder"
 
+        time.sleep(2)  # let the tray icon appear
+        with open(os.path.join(home, "indihours.log"), encoding="utf-8") as f:
+            assert "tray icon" not in f.read(), "the tray icon didn't work (see the log below)"
+
         req = urllib.request.Request(URL + "/quit", data=b"", method="POST")
         with urllib.request.urlopen(req, timeout=2) as r:
             assert b"has stopped" in r.read()
         proc.wait(timeout=20)
-        print(f"Smoke test passed: IndiHours {info['version']} started, served every page, and quit.")
+        print(f"Smoke test passed: IndiHours {info['version']} started, showed its icon, served every page, and quit.")
     finally:
         if proc.poll() is None:
             proc.kill()

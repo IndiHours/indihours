@@ -34,6 +34,7 @@ DB_FILENAME = "indihours.db"
 PORT = int(os.environ.get("INDIHOURS_PORT") or os.environ.get("TIMETRACKER_PORT") or "5055")
 
 app = Flask(__name__)
+app.debug = False  # even if FLASK_DEBUG is set on this computer
 # Signs the cookie that carries one-time messages. A new key each launch, so
 # it isn't the same for everyone who downloads the code.
 app.secret_key = os.urandom(32)
@@ -2867,6 +2868,13 @@ def quit_app():
             "<p>Your time is saved. You can close this tab.</p></body>")
 
 
+def ask_running_copy(port, path, data=None, timeout=5):
+    """Send a request to IndiHours on this computer. It skips any proxy the
+    computer is set to use, which would send the request elsewhere."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    return opener.open(f"http://127.0.0.1:{port}{path}", data=data, timeout=timeout)
+
+
 def probe(port, timeout=0.5):
     """'indihours' if IndiHours answers on `port`, 'free' if nothing is
     listening, or 'busy' if some other program has it."""
@@ -2875,7 +2883,7 @@ def probe(port, timeout=0.5):
         if s.connect_ex(("127.0.0.1", port)) != 0:
             return "free"
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/__indihours/ping", timeout=timeout) as r:
+        with ask_running_copy(port, "/__indihours/ping", timeout=timeout) as r:
             if json.load(r).get("app") == "IndiHours":
                 return "indihours"
     except (OSError, ValueError):
@@ -2890,7 +2898,7 @@ def ask_to_quit():
     if not running:
         return True
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/quit", data=b"", timeout=5):
+        with ask_running_copy(port, "/quit", data=b""):
             return True
     except OSError:
         return False

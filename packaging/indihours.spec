@@ -24,12 +24,23 @@ elif sys.platform == "darwin":
 else:
     tray_backends = ["pystray._appindicator", "pystray._gtk", "pystray._xorg"]
 
+# Parts of Python and the packages that IndiHours never uses. Leaving them out
+# halves the size of the app. Without ssl it can't make https connections.
+# Keep pdb: the Mac's PyObjC imports it.
+UNUSED = [
+    "tkinter", "pytest", "setuptools", "_distutils_hack",
+    "ssl", "_ssl", "_hashlib", "ftplib", "xmlrpc", "asyncio", "multiprocessing",
+    "flask.testing", "click.testing", "werkzeug.debug",
+    "PIL._avif", "PIL.AvifImagePlugin", "PIL._webp", "PIL.WebPImagePlugin", "PIL._imagingcms", "PIL.ImageCms",
+    "PIL._imagingft", "PIL._imagingtk", "PIL.ImageTk", "PIL.ImageQt", "PIL.ImageShow",
+]
+
 a = Analysis(  # noqa: F821
     [os.path.join(ROOT, "launcher.py")],
     pathex=[ROOT],
     hiddenimports=tray_backends,
     datas=[(os.path.join(ROOT, "LICENSE"), ".")],  # the GPL must come with every copy
-    excludes=["tkinter", "pytest", "setuptools", "_distutils_hack"],
+    excludes=UNUSED,
 )
 # So must the licenses of everything it's built with.
 licenses = third_party.write([source for _, source, _ in a.pure + a.binaries + a.datas], os.path.join(ROOT, "build"))

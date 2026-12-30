@@ -75,6 +75,7 @@ Before any upgrade, `init_db()` saves a backup such as `indihours.db.before-v10.
   - **Framing:** `security_headers()` stops the app being framed, which defeats clickjacking.
 
   Every request that changes data must be a POST. GETs aren't checked, because browsers don't let other sites read the response. The secret key is random for each launch, so it's never the same for everyone who downloads the code.
+- **IndiHours only contacts itself.** `tests/test_only_itself.py` runs the real app and fails if it contacts anything else, looks up a network name (which can make a Mac ask for permission) or starts another program. Use `ask_running_copy()` to reach a running copy, because it skips proxies. The packaged app leaves out `ssl` and other unused parts, listed in `UNUSED` in `indihours.spec`. Take a part off that list if something new needs it.
 - **Windows-safe date formatting.** Avoid `%-d` in `strftime`; use `fmt_date()` instead.
 
 ## Where to change things

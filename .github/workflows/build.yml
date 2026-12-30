@@ -73,6 +73,13 @@ jobs:
             exit 1
           fi
 
+      # tests.yml runs this on Linux only, and each system does its networking differently.
+      - name: Check that IndiHours only contacts itself
+        timeout-minutes: 5
+        run: |
+          python -m pip install -r requirements-dev.txt
+          python -m pytest -q tests/test_only_itself.py
+
       - name: Build the app
         run: |
           python packaging/make_icon.py
