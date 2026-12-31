@@ -34,6 +34,7 @@ DB_FILENAME = "indihours.db"
 PORT = int(os.environ.get("INDIHOURS_PORT") or os.environ.get("TIMETRACKER_PORT") or "5055")
 
 app = Flask(__name__)
+app.debug = False  # even if FLASK_DEBUG is set on this computer
 # Signs the cookie that carries one-time messages. A new key each launch, so
 # it isn't the same for everyone who downloads the code.
 app.secret_key = os.urandom(32)
@@ -86,6 +87,23 @@ def save_settings(data):
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
     os.replace(tmp, settings_path())
+
+
+def saved_settings():
+    """The saved settings, or none if the file can't be read. Only for things that don't affect the data."""
+    try:
+        return read_settings()
+    except ValueError:
+        return {}
+
+
+def remember(**values):
+    """Add to the saved settings, but never write over a damaged file. Returns
+    without saving if that isn't possible, since nothing here is worth an error."""
+    try:
+        save_settings({**read_settings(), **values})
+    except (OSError, ValueError) as e:
+        print(f"Couldn't save to {settings_path()} ({e})")
 
 
 def same_folder(a, b):
@@ -924,7 +942,15 @@ def index():
     return render_template("index.html", greeting=greeting(datetime.now().hour), steps=[] if timer else setup_steps(),
                            today_name=f"{today.strftime('%A, %B')} {today.day}", timer=timer, elapsed=elapsed, projects=project_choices(),
                            tasks=task_choices(),
-                           today=today.isoformat(), totals=totals, recent=recent)
+                           today=today.isoformat(), totals=totals, recent=recent, welcome=not saved_settings().get("welcomed"))
+
+
+@app.post("/welcome")
+def welcome_done():
+    """Close the note about data that Today shows the first time on each computer."""
+    remember(welcomed=True)
+    flash("hello", "start")
+    return redirect(url_for("index"))
 
 
 @app.post("/timer/start")
@@ -946,6 +972,7 @@ def timer_start():
                (project_id, task and task["id"], datetime.now().isoformat(timespec="seconds"),
                 request.form.get("notes", "").strip()))
     db.commit()
+    flash("timer-title", "start")
     return redirect(url_for("index"))
 
 
@@ -983,6 +1010,7 @@ def timer_pause():
     db.execute("UPDATE timer SET paused_at = ?, notes = ? WHERE id = 1 AND paused_at IS NULL",
                (datetime.now().isoformat(timespec="seconds"), request.form.get("notes", timer["notes"]).strip()))
     db.commit()
+    flash("timer-title", "start")
     return redirect(url_for("index"))
 
 
@@ -998,6 +1026,7 @@ def timer_resume():
                " WHERE id = 1 AND paused_at IS NOT NULL",
                (rest, request.form.get("notes", timer["notes"]).strip()))
     db.commit()
+    flash("timer-title", "start")
     return redirect(url_for("index"))
 
 
@@ -2642,8 +2671,9 @@ def payments_csv():
 # --------------------------------------------------------------------------
 # Settings: data folder
 # --------------------------------------------------------------------------
-def clean_folder(raw):
-    """Turn what was typed or pasted into a usable folder path, or raise ValueError."""
+def clean_folder(raw, may_create=None):
+    """Turn what was typed or pasted into a usable folder path, or raise ValueError.
+    The folder must exist, unless it's the app's own or `may_create`."""
     folder = (raw or "").strip().strip('"').strip()  # "Copy as path" in File Explorer adds quotes
     if not folder:
         raise ValueError("Enter a folder.")
@@ -2652,9 +2682,12 @@ def clean_folder(raw):
         raise ValueError("Enter the folder's full path, for example one copied from File Explorer or Finder.")
     folder = os.path.normpath(folder)
     if not os.path.isdir(folder):
-        if not same_folder(folder, APP_DIR):
+        if not any(same_folder(folder, own) for own in (APP_DIR, may_create) if own):
             raise ValueError(f"{folder} doesn't exist. Create the folder first, then try again.")
-        os.makedirs(folder, exist_ok=True)
+        try:
+            os.makedirs(folder, exist_ok=True)
+        except OSError as e:
+            raise ValueError(f"IndiHours couldn't create {folder} ({e}). Choose another folder.")
     try:
         with tempfile.TemporaryFile(dir=folder):
             pass
@@ -2705,11 +2738,53 @@ def copy_database(src_path, dst_path):
         dst.close()
 
 
+def default_backup_dir():
+    # Not in Documents or on the desktop, where a Mac would ask for permission first.
+    return os.path.join(os.path.expanduser("~"), "IndiHours backups")
+
+
+def back_up(folder):
+    """Save a dated copy of the database in this folder and return its path."""
+    # The name must not start like the database's, or conflict_copies() could report it.
+    path = os.path.join(folder, f"Backup of IndiHours {datetime.now():%Y-%m-%d %H%M}.db")
+    # Copy under a temporary name, so an interrupted copy is never mistaken for a backup.
+    copy_database(DB_PATH, path + ".tmp")
+    conn = read_only(path + ".tmp")
+    try:
+        result = conn.execute("PRAGMA quick_check").fetchone()[0]
+    finally:
+        conn.close()
+    if result != "ok":
+        os.remove(path + ".tmp")
+        raise sqlite3.DatabaseError(f"the copy has a problem: {result}")
+    os.replace(path + ".tmp", path)
+    return path
+
+
+@app.post("/settings/backup")
+def settings_backup():
+    try:
+        folder = clean_folder(request.form.get("folder"), may_create=default_backup_dir())
+        if same_folder(folder, os.path.dirname(DB_PATH)):
+            raise ValueError("That's the folder your data is already in. Choose another one, so that losing the folder doesn't lose both.")
+        path = back_up(folder)
+    except ValueError as e:
+        flash(str(e), "error")
+    except (sqlite3.Error, OSError) as e:
+        flash(f"Couldn't save a backup ({e}). Your data hasn't changed.", "error")
+    else:
+        remember(backup_dir=folder, last_backup=datetime.now().isoformat(timespec="seconds"))
+        flash(f"Backup saved: {path}", "ok")
+    return redirect(url_for("settings", _anchor="backup"))
+
+
 @app.route("/settings")
 def settings():
     business = None if DATA_PROBLEM else business_details()
+    saved = saved_settings()
     return render_template("settings.html", db_path=DB_PATH, problem=DATA_PROBLEM, env_db=DB_ENV,
                            app_dir=APP_DIR, version=__version__, business=business,
+                           backup_dir=saved.get("backup_dir") or default_backup_dir(), last_backup=saved.get("last_backup"),
                            payments=[] if DATA_PROBLEM else payment_options(),
                            folder=os.path.dirname(DB_PATH) if DB_PATH else "",
                            is_default=bool(DB_PATH) and same_folder(os.path.dirname(DB_PATH), APP_DIR))
@@ -2864,6 +2939,13 @@ def quit_app():
             "<p>Your time is saved. You can close this tab.</p></body>")
 
 
+def ask_running_copy(port, path, data=None, timeout=5):
+    """Send a request to IndiHours on this computer. It skips any proxy the
+    computer is set to use, which would send the request elsewhere."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    return opener.open(f"http://127.0.0.1:{port}{path}", data=data, timeout=timeout)
+
+
 def probe(port, timeout=0.5):
     """'indihours' if IndiHours answers on `port`, 'free' if nothing is
     listening, or 'busy' if some other program has it."""
@@ -2872,7 +2954,7 @@ def probe(port, timeout=0.5):
         if s.connect_ex(("127.0.0.1", port)) != 0:
             return "free"
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/__indihours/ping", timeout=timeout) as r:
+        with ask_running_copy(port, "/__indihours/ping", timeout=timeout) as r:
             if json.load(r).get("app") == "IndiHours":
                 return "indihours"
     except (OSError, ValueError):
@@ -2887,7 +2969,7 @@ def ask_to_quit():
     if not running:
         return True
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/quit", data=b"", timeout=5):
+        with ask_running_copy(port, "/quit", data=b""):
             return True
     except OSError:
         return False
@@ -2909,18 +2991,28 @@ def find_port():
 def make_server(port):
     """A server that can be stopped, unlike app.run(). Call serve_forever() on
     it; app.config["QUIT"] should call its shutdown() from another thread."""
-    from werkzeug.serving import make_server as werkzeug_server
-    return werkzeug_server("127.0.0.1", port, app, threaded=True)
+    import socketserver
+    from werkzeug.serving import ThreadedWSGIServer
+
+    class LocalServer(ThreadedWSGIServer):
+        def server_bind(self):
+            """Python's version also looks up this computer's network name,
+            which IndiHours doesn't use. On a Mac that can be slow, and may be
+            why macOS asks to "find devices on local networks"."""
+            socketserver.TCPServer.server_bind(self)
+            self.server_name, self.server_port = self.server_address[:2]
+
+    return LocalServer("127.0.0.1", port, app)
 
 
 # --------------------------------------------------------------------------
 # Templates
 # --------------------------------------------------------------------------
 TEMPLATES = {
-"base.html": """<!doctype html>
+"base.html": """{% set msgs = get_flashed_messages(with_categories=true) %}<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{% block title %}IndiHours{% endblock %}</title>
+<title>{% for cat, m in msgs if cat != 'start' %}{{ 'Error: ' if cat == 'error' }}{{ m }} {% endfor %}{% if msgs|selectattr(0, 'equalto', 'start')|list %}{% block news %}{% endblock %}{% endif %}{% block title %}IndiHours{% endblock %}</title>
 <link rel="icon" href="{{ icon_url }}">
 <style>
  /* Colors. Text needs a contrast of 4.5:1 and field borders and focus outlines 3:1 (WCAG 2.2 AA),
@@ -2983,6 +3075,7 @@ TEMPLATES = {
  .muted { color:var(--muted); } .small { font-size:.875rem; }
  .flash { padding:.7rem 1rem; border-radius:8px; margin-bottom:1.2rem; background:var(--soft); } .flash.ok { background:var(--ok-soft); }
  .flash.error { background:var(--warn-soft); color:var(--warn); } .flash a { color:inherit; }
+ [tabindex="-1"]:focus { outline:none; }  /* only the page's starting point, never a control */
  .hello { margin-bottom:1.3rem; } .hello h1 { margin:0; } .hello p { margin:.15rem 0 0; color:var(--muted); }
  .timer { background:var(--panel); color:var(--panel-ink); display:flex; flex-direction:column; --focus:#fff; }
  .timer h2 { font-size:1.35rem; } .timer label, .timer .muted { color:var(--panel-muted); }
@@ -3047,9 +3140,9 @@ TEMPLATES = {
   </div></details>
  {% endif %}
 </nav>
-<main id="main" tabindex="-1">
+<main id="main" tabindex="-1" data-title="{{ self.title() }}"{% for cat, m in msgs if cat == 'start' %} data-start="{{ m }}"{% endfor %}>
 {% if conflict_files %}<div class="flash error"><strong>Sync conflict:</strong> Your sync service (such as OneDrive) made a separate copy of the database ({{ conflict_files|join(', ') }}), probably because changes were made on both computers before they synced. Entries saved in that copy are not shown here. Re-enter anything missing, then delete or move the copy to make this message go away.</div>{% endif %}
-{% with msgs = get_flashed_messages(with_categories=true) %}{% for cat, m in msgs %}<div class="flash {{ cat }}" role="{{ 'alert' if cat == 'error' else 'status' }}">{{ m }}</div>{% endfor %}{% endwith %}
+{% for cat, m in msgs if cat != 'start' %}<div class="flash {{ cat }}" tabindex="-1" role="{{ 'alert' if cat == 'error' else 'status' }}">{{ m }}</div>{% endfor %}
 {% block content %}{% endblock %}
 </main>
 <script>
@@ -3060,6 +3153,25 @@ document.querySelectorAll('.power').forEach(function (d) {
     if (e.key === 'Escape' && d.open) { d.open = false; d.querySelector('summary').focus(); }
   });
 });
+
+// After a change, the title begins with the message, because screen readers read the
+// title first. It goes back soon after, and before printing, which names PDFs after it.
+(function () {
+  function plain() { document.title = document.getElementById('main').dataset.title; }
+  setTimeout(plain, 15000);
+  window.addEventListener('beforeprint', plain);
+})();
+
+// After a change, the page starts at its message, or at the part named in data-start.
+// Otherwise keyboard and screen reader users would be sent back to the top every time.
+(function () {
+  function start() {
+    var at = document.querySelector('main > .flash[role]') || document.getElementById(document.getElementById('main').dataset.start);
+    if (at) at.focus({preventScroll: true});
+  }
+  start();
+  if (location.hash) window.addEventListener('load', start);  // jumping to a section clears the focus
+})();
 
 // Forms marked data-keep: if the server refuses what was typed, put it back
 // so nothing has to be typed again. Runs before the scripts below read the forms.
@@ -3189,7 +3301,17 @@ document.querySelectorAll('form.span-form').forEach(function (f) {
 {% block scripts %}{% endblock %}
 </body></html>""",
 
-"macros.html": """{% macro project_select(projects, selected=None, rate_target=None, id=None) %}
+"macros.html": """{# What people should know about their data. Shown on Today the first time, and in Settings. #}
+{% macro about_data() %}
+<ul>
+ <li>IndiHours keeps everything in one file on this computer, or in a folder you choose. We never see it, so we can't recover it for you.</li>
+ <li>Back it up now and then. There's a <a href="{{ url_for('settings', _anchor='backup') }}">Back up now</a> button in Settings.</li>
+ <li>The file isn't encrypted. Anyone who can use your computer account can open it, so protect your computer with a password.</li>
+ <li>IndiHours is free and comes with no warranty. Check your invoices and tax before you send them.</li>
+</ul>
+{% endmacro %}
+
+{% macro project_select(projects, selected=None, rate_target=None, id=None) %}
 <select name="project_id" {% if id %}id="{{ id }}"{% endif %} required class="project-select" {% if rate_target %}data-rate-target="{{ rate_target }}"{% endif %}>
  <option value="">Choose a project</option>
  {% for client, plist in projects|groupby('client_name') %}
@@ -3274,9 +3396,9 @@ document.querySelectorAll('form.span-form').forEach(function (f) {
 {% endmacro %}
 
 {% macro billing_fields(client, business) %}{% set own = client.tax_rate is defined and client.tax_rate is not none %}
-<div class="row"><div style="flex:1 1 200px"><label for="f-billing_name">Billing name (blank to use the client name)</label><input name="billing_name" id="f-billing_name" value="{{ client.billing_name }}"></div>
- <div style="flex:1 1 200px"><label for="f-billing_email">Email</label><input name="billing_email" id="f-billing_email" value="{{ client.billing_email }}"></div></div>
-<div class="row"><div><label for="f-billing_address">Address</label><textarea name="billing_address" id="f-billing_address" rows="4">{{ client.billing_address }}</textarea></div></div>
+<div class="row"><div style="flex:1 1 200px"><label for="f-billing_name">Billing name (blank to use the client name)</label><input name="billing_name" autocomplete="off" id="f-billing_name" value="{{ client.billing_name }}"></div>
+ <div style="flex:1 1 200px"><label for="f-billing_email">Email</label><input name="billing_email" autocomplete="off" id="f-billing_email" value="{{ client.billing_email }}"></div></div>
+<div class="row"><div><label for="f-billing_address">Address</label><textarea name="billing_address" autocomplete="off" id="f-billing_address" rows="4">{{ client.billing_address }}</textarea></div></div>
 <div class="row"><div style="flex:0 1 260px"><label for="f-tax">Charge tax</label><select name="tax" id="f-tax" class="tax-choice">
   <option value="">Default rate ({% if business.tax_rate %}{{ business.tax_rate|plain_rate }}%{% else %}none set{% endif %})</option>
   <option value="other" {% if own and client.tax_rate %}selected{% endif %}>Another rate</option>
@@ -3611,8 +3733,16 @@ document.querySelectorAll('form.span-form').forEach(function (f) {
 
 "index.html": """{% extends 'base.html' %}{% import 'macros.html' as m %}
 {% block title %}Today - IndiHours{% endblock %}
+{% block news %}{% if timer %}{{ 'On a break' if timer.paused_at else 'Timer running' }}: {{ work_name(timer.project_name, timer.task_name) }}. {% endif %}{% endblock %}
 {% block content %}
-<div class="hello"><h1>{{ greeting }}</h1><p>{{ today_name }}{% if recent %}. {% if totals.today %}{{ totals.today|hm }} logged so far today.{% else %}Nothing logged yet today, so it's a fresh start.{% endif %}{% endif %}</p></div>
+<div class="hello"><h1 id="hello" tabindex="-1">{{ greeting }}</h1><p>{{ today_name }}{% if recent %}. {% if totals.today %}{{ totals.today|hm }} logged so far today.{% else %}Nothing logged yet today, so it's a fresh start.{% endif %}{% endif %}</p></div>
+{% if welcome %}
+<section class="card" aria-labelledby="data-title">
+ <h2 id="data-title">Your data stays with you</h2>
+ {{ m.about_data() }}
+ <form method="post" action="{{ url_for('welcome_done') }}"><button class="ghost">Got it</button> <span class="small muted">You can read this again in Settings, under About.</span></form>
+</section>
+{% endif %}
 {% if steps %}
 <div class="card">
  <h2>Welcome to IndiHours. Let's get you set up.</h2>
@@ -3632,7 +3762,7 @@ document.querySelectorAll('form.span-form').forEach(function (f) {
 <div class="grid">
  <section class="timer" aria-labelledby="timer-title">
   {% if timer %}
-   <h2 id="timer-title">{{ work_name(timer.project_name, timer.task_name) }} <span class="small muted">{{ timer.client_name }}</span></h2>
+   <h2 id="timer-title" tabindex="-1"><span class="sr">{{ 'On a break:' if timer.paused_at else 'Timer running:' }}</span> {{ work_name(timer.project_name, timer.task_name) }} <span class="small muted">{{ timer.client_name }}</span></h2>
    {% if timer.paused_at %}<p class="break"><span class="cup" aria-hidden="true">☕</span> On a break since {{ timer.paused_at|clock }}{% if timer.paused_at[:10] != today %}, {{ timer.paused_at[:10]|nicedate }}{% endif %}</p>{% endif %}
    <div class="clock {{ 'muted' if timer.paused_at }}" id="clock" role="timer" data-elapsed="{{ elapsed }}" {% if timer.paused_at %}data-paused{% endif %}>{{ '%d:%02d:%02d'|format(elapsed // 3600, elapsed // 60 % 60, elapsed % 60) }}</div>
    <form method="post" action="{{ url_for('timer_stop') }}" id="stop-form">
@@ -3886,7 +4016,7 @@ document.querySelectorAll('form.span-form').forEach(function (f) {
 <div class="grid">
  <div class="card"><h2>Add a client</h2>
   <form method="post" action="{{ url_for('client_new') }}" data-keep>
-   <div class="row"><div><label for="client-name">Client name</label><input name="name" id="client-name" required></div></div>
+   <div class="row"><div><label for="client-name">Client name</label><input name="name" id="client-name" autocomplete="off" required></div></div>
    <details class="more"><summary>Billing address, email and tax for invoices (optional)</summary>
     {{ m.billing_fields({}, business) }}</details>
    <button>Add client</button>
@@ -3897,7 +4027,7 @@ document.querySelectorAll('form.span-form').forEach(function (f) {
   <form method="post" action="{{ url_for('project_new') }}" data-keep>
    <div class="row">
     <div><label for="f-client_id">Client</label><select name="client_id" id="f-client_id" required>{% for c in active_clients %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}</select></div>
-    <div><label for="f-name">Project name</label><input name="name" id="f-name" required></div>
+    <div><label for="f-name">Project name</label><input name="name" id="f-name" required autocomplete="off"></div>
     <div style="flex-basis:110px"><label for="f-default_rate">Default rate ($/hr)</label><input name="default_rate" id="f-default_rate" required></div>
     <div style="flex:0 1 160px"><label for="f-default_billable">Billable by default</label>{{ m.yes_no('default_billable', 1, id='f-default_billable') }}</div>
    </div>
@@ -3929,7 +4059,7 @@ document.querySelectorAll('form.span-form').forEach(function (f) {
 <h1>Edit client</h1>
 <div class="card narrow">
  <form method="post" data-keep>
-  <div class="row"><div><label for="f-name">Client name</label><input name="name" id="f-name" value="{{ client.name }}" required></div></div>
+  <div class="row"><div><label for="f-name">Client name</label><input name="name" id="f-name" value="{{ client.name }}" autocomplete="off" required></div></div>
   <h2 style="margin-top:1.2rem">Billing details for invoices (optional)</h2>
   {{ m.billing_fields(client, business) }}
   <div class="row"><div><label style="display:flex;gap:.5rem;align-items:center"><input type="checkbox" name="active" value="1" {% if client.active %}checked{% endif %}> Active (uncheck to archive and hide its projects from pickers)</label></div></div>
@@ -3950,7 +4080,7 @@ document.querySelectorAll('form.span-form').forEach(function (f) {
  <form method="post">
   <div class="row">
    <div><label for="f-client_id">Client</label><select name="client_id" id="f-client_id" required>{% for c in clients %}<option value="{{ c.id }}" {% if c.id == project.client_id %}selected{% endif %}>{{ c.name }}</option>{% endfor %}</select></div>
-   <div><label for="f-name">Project name</label><input name="name" id="f-name" value="{{ project.name }}" required></div>
+   <div><label for="f-name">Project name</label><input name="name" id="f-name" value="{{ project.name }}" autocomplete="off" required></div>
   </div>
   <div class="row"><div style="flex:0 1 160px"><label for="f-default_rate">Default rate ($/hr)</label><input name="default_rate" id="f-default_rate" value="{{ '%.2f'|format(project.default_rate) }}" required></div>
    <div style="flex:0 1 160px"><label for="f-default_billable">Billable by default</label>{{ m.yes_no('default_billable', project.default_billable, id='f-default_billable') }}</div></div>
@@ -3971,7 +4101,7 @@ document.querySelectorAll('form.span-form').forEach(function (f) {
  <h2 id="tasks-title">Tasks (optional)</h2>
  <p class="muted">Split this project into tasks or deliverables, such as the ones in your contract. You can then log time to each, and invoices have a line for each. For a fixed-price task, set Billable to No, and its hours are tracked but never charged.</p>
  <form method="post" action="{{ url_for('task_new', project_id=project.id) }}" class="row">
-  <div style="flex:2 1 220px"><label for="new-name">New task</label><input name="name" id="new-name" required></div>
+  <div style="flex:2 1 220px"><label for="new-name">New task</label><input name="name" id="new-name" autocomplete="off" required></div>
   <div style="flex:0 1 210px"><label for="new-rate">Rate, blank for the project's</label><input name="rate" id="new-rate" inputmode="decimal" placeholder="{{ '%.2f'|format(project.default_rate) }}"></div>
   <div style="flex:0 1 170px"><label for="new-billable">Billable</label>{{ task_billable(None, id='new-billable') }}</div>
   <div style="flex:0 0 auto"><button>Add task</button></div>
@@ -4001,8 +4131,7 @@ document.querySelectorAll('form.span-form').forEach(function (f) {
 <div class="card narrow">
  <h2>Data folder</h2>
  {% if db_path and not problem %}
- <p>Your time is saved in <code>{{ db_path }}</code>{% if is_default %}, the default folder for this computer{% endif %}.
-  Back up this file now and then, for example at year end.</p>
+ <p>Your time is saved in <code>{{ db_path }}</code>{% if is_default %}, the default folder for this computer{% endif %}.</p>
  {% endif %}
  {% if env_db %}
  <p class="small muted">The file is set by the INDIHOURS_DB environment variable, so it can't be changed here.</p>
@@ -4024,6 +4153,24 @@ document.querySelectorAll('form.span-form').forEach(function (f) {
  {% endif %}
 </div>
 {% if business %}
+<div class="card narrow" id="backup">
+ <h2>Backups</h2>
+ <p>{% if last_backup %}Last backup from this computer: {{ last_backup[:10]|nicedate }} at {{ last_backup|clock }}.{% else %}You haven't made a backup from this computer yet.{% endif %}</p>
+ <form method="post" action="{{ url_for('settings_backup') }}" data-keep>
+  <div class="row">
+   <div><label for="f-backup">Save backups in</label><input name="folder" id="f-backup" value="{{ backup_dir }}" aria-describedby="backup-help" required></div>
+   <div style="flex:0 0 auto"><button>Back up now</button></div>
+  </div>
+ </form>
+ <p class="small muted" id="backup-help">Each backup is a dated copy of everything in IndiHours. The safest place is off this computer, such as a USB drive or a synced folder. IndiHours never deletes old backups.</p>
+ <details class="more" style="margin:0"><summary>How to use a backup</summary>
+  <ol class="small">
+   <li>Make a new folder and copy the backup into it.</li>
+   <li>Rename the copy to <code>indihours.db</code>.</li>
+   <li>Paste the new folder's path under Data folder at the top of this page, and click <b>Use this folder</b>.</li>
+  </ol>
+  <p class="small muted">The data you're using now stays where it is, so you can switch back.</p></details>
+</div>
 <div class="card narrow">
  <h2>Your details for invoices</h2>
  <form method="post" action="{{ url_for('settings_business') }}" data-keep>
@@ -4079,6 +4226,8 @@ document.querySelectorAll('form.span-form').forEach(function (f) {
  <p class="small">IndiHours {{ version }}</p>
  <p>Found a problem or have an idea? <a href="https://tally.so/r/Z9lYyz" target="_blank" rel="noopener noreferrer">Send feedback</a></p>
  <p class="small">It opens a form on tally.so. Nothing from IndiHours is sent with it, so please mention the version above.</p>
+ <h3>Your data stays with you</h3>
+ {{ m.about_data() }}
  <p class="small">IndiHours is free software under the <a href="https://www.gnu.org/licenses/gpl-3.0.html" target="_blank" rel="noopener noreferrer">GNU General Public License, version 3</a>. You can use, share and change it under those terms. It comes with no warranty. The source code is on <a href="https://github.com/IndiHours/indihours" target="_blank" rel="noopener noreferrer">GitHub</a>.</p>
 </div>
 {% endblock %}""",
@@ -4273,7 +4422,7 @@ document.querySelectorAll('form.span-form').forEach(function (f) {
  </div>
  {% if invoice.draft %}<p class="small muted" style="margin-bottom:0">This draft always shows the latest version of the work on it. Nothing is locked until you mark it as sent.</p>
  {% else %}
- <p class="small muted" style="margin-bottom:0">To save a PDF, choose <b>Save as PDF</b> as the printer. Turn off <b>Headers and footers</b> there to leave out the web address.</p>
+ <p class="small muted" style="margin-bottom:0">To save a PDF, click <b>Print or save as PDF</b>, then choose <b>Save as PDF</b> as the printer. In Safari, it's in the <b>PDF</b> menu at the bottom of the print window. Turn off <b>Headers and footers</b> there to leave out the web address.</p>
  <p class="small muted" style="margin-bottom:0">{% if status == 'paid' %}This invoice is paid and locked. To change it, mark it as unpaid, then click Back to draft.{% else %}This invoice is locked. To change anything on it, click Back to draft first.{% endif %}</p>{% endif %}
 </div>
 <div class="card sheet" tabindex="0" role="region" aria-label="Invoice">

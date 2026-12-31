@@ -8,7 +8,7 @@ Download the latest version from the [Releases page](https://github.com/IndiHour
 
 **Windows:** run `IndiHours-<version>-windows-setup.exe`. It installs for your account only and doesn't need admin rights. The installer isn't signed yet, so Windows may show **Windows protected your PC**. Click **More info**, then **Run anyway**.
 
-**Mac (Apple Silicon):** open `IndiHours-<version>-mac.dmg` and drag **IndiHours** onto **Applications**. The app isn't signed by Apple yet, so the first time you open it macOS says it can't verify the app. Click **Done**, open **System Settings → Privacy & Security**, scroll down, click **Open Anyway** next to IndiHours, and confirm. After that it opens normally.
+**Mac (Apple Silicon):** coming soon. The Mac version is still being tested, so it isn't on the Releases page yet. Once it is, open `IndiHours-<version>-mac.dmg` and drag **IndiHours** onto **Applications**. The app isn't signed by Apple yet, so the first time you open it macOS says it can't verify the app. Click **Done**, open **System Settings → Privacy & Security**, scroll down, click **Open Anyway** next to IndiHours, and confirm. After that it opens normally.
 
 To update, install the new version over the old one. On Windows, the installer and uninstaller close IndiHours first if it's running. On a Mac, quit it yourself before replacing it. Your data isn't stored with the app, so updating or uninstalling never touches it.
 
@@ -76,7 +76,7 @@ On Windows, right-click the folder in File Explorer and choose **Always keep on 
 2. **Start a draft.** On **Invoices**, click **New invoice** and choose a client. All of their billable time, products and expenses that aren't invoiced yet are listed and ticked. Narrow the dates or untick items, check the number, dates and ways to pay, and click **Create draft**. It has one line for each project, task and rate, or you can list every entry. Products and expenses have their own sections. If it would have both billable time and a product for the same task, a warning asks you to check that you aren't charging twice. Tax is optional. It starts with the client's rate or your default, and you can change it for that invoice. It covers time and products, and expenses only if you set **Tax expenses too** to Yes.
 3. **Describe the work.** Write a description for each line of time, with your notes on that time alongside. Your notes don't go on the invoice, unless you chose to list every entry: then each description starts as that entry's notes, and you can change it. You can leave descriptions blank, and reword them later with **Edit descriptions** on the draft.
 4. **Change the draft as you go.** On **Invoices**, click **Add to a draft invoice**, or open the draft and choose **Add items**. To bill for something you haven't recorded yet, choose **New product or service**. The draft lists everything on it, to edit or remove. If you correct an entry, the draft changes too. **Edit details** changes the number, dates, tax, line layout, note and ways to pay.
-5. **Send it.** Click **Mark as sent** and check the number and dates. Then click **Print or save as PDF**, choose **Save as PDF** as the printer, and email the file yourself. IndiHours doesn't send email.
+5. **Send it.** Click **Mark as sent** and check the number and dates. Then click **Print or save as PDF**, choose **Save as PDF** as the printer (in Safari, it's in the **PDF** menu at the bottom of the print window), and email the file yourself. IndiHours doesn't send email.
 6. **Record the payment.** Open the invoice, enter the date and click **Mark as paid**. The Invoices page shows what's outstanding and overdue, with drafts totaled separately. **Payments received**, on Reports, lists paid invoices by the date they were paid, with a CSV.
 
 Nothing on a draft is locked, but to delete an item, make it non-billable or move it to another client, remove it from the draft first. A draft always shows your current name, address and ways to pay, and the client's current details.
@@ -95,7 +95,11 @@ Non-billable time counts toward your hours, but its amount is $0. The entry keep
 
 ## Backups
 
-Save a copy of `indihours.db` somewhere else now and then, and at least at year end, along with the entry-level CSV from Reports. Copy it while IndiHours isn't running. If the file is in a sync service such as OneDrive, its version history (right-click the file, then **Version history**) also covers most mistakes.
+Click **Back up now** in Settings now and then, and at least at year end. It saves a dated copy of everything in a folder you choose, and never deletes old ones. The safest place is off this computer, such as a USB drive or a synced folder. Settings also explains how to use a backup. At year end, keep the entry-level CSV from Reports too.
+
+Your data is yours to look after. We never see it, so we can't recover it for you. The file isn't encrypted, so protect your computer with a password.
+
+If the file is in a sync service such as OneDrive, its version history (right-click the file, then **Version history**) also covers most mistakes.
 
 When a new version changes how the database is organized, IndiHours first saves a copy next to it, with a name such as `indihours.db.before-v10.bak`, then updates the original. You can delete the copy once you've checked that everything is there.
 

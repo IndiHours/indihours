@@ -12,7 +12,7 @@ with open(os.path.join(SITE, "index.html"), encoding="utf-8") as f:
 def test_downloads_are_for_this_version():
     version = tracker.__version__
     found = set(re.findall(r'releases/download/([^"]+)"', PAGE))
-    assert found == {f"v{version}/IndiHours-{version}-windows-setup.exe", f"v{version}/IndiHours-{version}-mac.dmg"}
+    assert found == {f"v{version}/IndiHours-{version}-windows-setup.exe"}  # add the Mac file when it's released
 
 
 def test_pictures_and_jump_links_exist():

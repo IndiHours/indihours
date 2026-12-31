@@ -66,7 +66,7 @@ Before any upgrade, `init_db()` saves a backup such as `indihours.db.before-v10.
 - **What was typed isn't lost.** A form marked `data-keep` is refilled by a script in `base.html` if the server refuses it. The category routes answer with JSON (`category_reply()`) so that editing categories never reloads a half-finished expense.
 - **Start/end times drive the duration.** In `entry_from_form()`, when both times are given, `minutes` is calculated from them less `break_minutes`, and `entry_date` is the start date. If an edit resubmits the stored start, end and break unchanged (compared to the minute), the stored values and `minutes` are kept, so editing a timer entry's notes doesn't shift its duration by a rounding minute. The JavaScript in `base.html` mirrors this calculation for display only.
 - **Timer rules.** One timer at a time. On stop, the time is rounded to the nearest minute (minimum 1) and logged on the date the timer started, at the current rate and billable setting of its task or project. `timer_seconds()` leaves out breaks. Stopping while paused ends the entry at `paused_at`.
-- **Colors and accessibility.** All colors are variables at the top of the `<style>` block in `base.html`, with a light set and a dark set that follows the computer's setting. The dark set applies to screens only and `.sheet` keeps the light set, so invoices and printouts stay white. Aim for WCAG 2.2 AA: check contrast in both sets, give every field a label (`tests/test_today.py` checks this), and put wide tables in a `.scroll` box.
+- **Colors and accessibility.** All colors are variables at the top of the `<style>` block in `base.html`, with a light set and a dark set that follows the computer's setting. The dark set applies to screens only and `.sheet` keeps the light set, so invoices and printouts stay white. Aim for WCAG 2.2 AA: check contrast in both sets, give every field a label (`tests/test_today.py` checks this), and put wide tables in a `.scroll` box. After every change, the page must start at its message, so keyboard and screen reader users aren't sent back to the top: a script in `base.html` moves the focus there. The page's title also begins with the message, because Narrator reads the title first and skips the focus. The script puts the title back after 15 seconds and before printing, since browsers name PDFs after it. If a route has no message to show, use `flash("element-id", "start")` to start at that element instead, and put the words for the title in the `news` block, as the timer does.
 - **Local time only.** No time zones are handled. Dates and timestamps are naive local values.
 - **Safe to sync between two computers.** The data folder may be in a sync service such as OneDrive and used from one computer at a time. Keep SQLite's default rollback journal (don't switch to WAL, whose extra files sync badly), and keep opening a new connection per request and closing every connection explicitly (`with conn` only commits), so the file isn't held open. `conflict_copies()` finds sync conflict copies and the base template shows a banner when any exist.
 - **Other websites can't use IndiHours.** Any page open in the browser can send requests to 127.0.0.1, so `block_other_websites()` runs before every request. Keep all three of its checks:
@@ -75,6 +75,8 @@ Before any upgrade, `init_db()` saves a backup such as `indihours.db.before-v10.
   - **Framing:** `security_headers()` stops the app being framed, which defeats clickjacking.
 
   Every request that changes data must be a POST. GETs aren't checked, because browsers don't let other sites read the response. The secret key is random for each launch, so it's never the same for everyone who downloads the code.
+- **IndiHours only contacts itself.** `tests/test_only_itself.py` runs the real app and fails if it contacts anything else, looks up a network name (which can make a Mac ask for permission) or starts another program. Use `ask_running_copy()` to reach a running copy, because it skips proxies. The packaged app leaves out `ssl` and other unused parts, listed in `UNUSED` in `indihours.spec`. Take a part off that list if something new needs it.
+- **People are told about their data, not asked to agree.** The GPL already disclaims warranty and liability, says nobody has to accept it to run the program, and doesn't allow extra restrictions. So there's no terms page. Today shows `about_data()` until "Got it" is clicked (`welcomed` in `settings.json`, so once per computer), and Settings keeps it under About. If you change what it says, change the homepage's "Is my data secure?" too.
 - **Windows-safe date formatting.** Avoid `%-d` in `strftime`; use `fmt_date()` instead.
 
 ## Where to change things
@@ -114,12 +116,14 @@ The installer step needs Inno Setup (`iscc /DAppVersion=<version> packaging\wind
 
 1. Change `__version__` in `app.py`, merge to `main`.
 2. Tag the merge and push the tag: `git tag v0.2.0` and `git push origin v0.2.0`. The workflow fails if the tag and `__version__` differ.
-3. The workflow builds and smoke-tests both installers and creates a **draft** release with them attached. Install one to check it, edit the notes, then click **Publish**.
+3. The workflow builds and smoke-tests the Windows installer and creates a **draft** release with it attached. Install it to check it, edit the notes, then click **Publish**.
+
+**Releasing the Mac version.** Version 0.1.0 is for Windows only, because the Mac app is still being tested. To add it: in `build.yml`, build Mac for tags too and require the `.dmg` in the `release` job. Put the Mac button and steps back in `site/index.html` and the test in `tests/test_site.py` (all four are in the git history from before v0.1.0), and take "coming soon" out of `README.md`.
 
 **GitHub Actions minutes.** On a private repo, Windows minutes count about 2× and Mac minutes about 10× against the free allowance. The workflows are set up to spend as little as possible:
 
 - `tests.yml` runs the unit tests on Linux for each pull request and push to `main`, and skips changes that only touch Markdown files.
-- `build.yml` builds Windows only for pull requests. Mac is built only for tags, or from **Run workflow** with "Also build the Mac app" ticked.
+- `build.yml` builds Windows only for pull requests. Mac is built only from **Run workflow** with "Also build the Mac app" ticked.
 - Newer pushes to a pull request cancel older runs.
 - Every job has a time limit.
 - pip downloads are cached.
