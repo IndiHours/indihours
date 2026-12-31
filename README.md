@@ -8,7 +8,7 @@ Download the latest version from the [Releases page](https://github.com/IndiHour
 
 **Windows:** run `IndiHours-<version>-windows-setup.exe`. It installs for your account only and doesn't need admin rights. The installer isn't signed yet, so Windows may show **Windows protected your PC**. Click **More info**, then **Run anyway**.
 
-**Mac (Apple Silicon):** open `IndiHours-<version>-mac.dmg` and drag **IndiHours** onto **Applications**. The app isn't signed by Apple yet, so the first time you open it macOS says it can't verify the app. Click **Done**, open **System Settings → Privacy & Security**, scroll down, click **Open Anyway** next to IndiHours, and confirm. After that it opens normally.
+**Mac (Apple Silicon):** coming soon. The Mac version is still being tested, so it isn't on the Releases page yet. Once it is, open `IndiHours-<version>-mac.dmg` and drag **IndiHours** onto **Applications**. The app isn't signed by Apple yet, so the first time you open it macOS says it can't verify the app. Click **Done**, open **System Settings → Privacy & Security**, scroll down, click **Open Anyway** next to IndiHours, and confirm. After that it opens normally.
 
 To update, install the new version over the old one. On Windows, the installer and uninstaller close IndiHours first if it's running. On a Mac, quit it yourself before replacing it. Your data isn't stored with the app, so updating or uninstalling never touches it.
 

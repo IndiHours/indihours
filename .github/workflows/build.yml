@@ -4,8 +4,9 @@
 #
 # - Pull request that touches packaging: Windows only (Mac minutes cost about
 #   10x). Download the installer from the run's "Artifacts" section.
-# - Version tag such as v0.1.0: Windows and Mac, then a draft GitHub release
-#   with both files attached. Review it, then click Publish.
+# - Version tag such as v0.1.0: Windows, then a draft GitHub release with the
+#   installer attached. Review it, then click Publish. To release the Mac
+#   version too, see "Releasing the Mac version" in HANDOFF.md.
 # - "Run workflow" on the Actions tab: any branch, Mac included unless unticked.
 name: Build installers
 
@@ -39,7 +40,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON((github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.include_mac)) && '["windows-latest"]' || '["windows-latest", "macos-latest"]') }}
+        os: ${{ fromJSON(inputs.include_mac && '["windows-latest", "macos-latest"]' || '["windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30  # GitHub's default is 6 hours
     steps:
@@ -132,7 +133,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ls installers/*-windows-setup.exe installers/*-mac.dmg  # both must be there
+          ls installers/*-windows-setup.exe  # must be there
           gh release create "$GITHUB_REF_NAME" installers/* \
             --repo "$GITHUB_REPOSITORY" --draft --generate-notes \
             --title "IndiHours ${GITHUB_REF_NAME#v}"

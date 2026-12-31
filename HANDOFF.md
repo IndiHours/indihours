@@ -116,12 +116,14 @@ The installer step needs Inno Setup (`iscc /DAppVersion=<version> packaging\wind
 
 1. Change `__version__` in `app.py`, merge to `main`.
 2. Tag the merge and push the tag: `git tag v0.2.0` and `git push origin v0.2.0`. The workflow fails if the tag and `__version__` differ.
-3. The workflow builds and smoke-tests both installers and creates a **draft** release with them attached. Install one to check it, edit the notes, then click **Publish**.
+3. The workflow builds and smoke-tests the Windows installer and creates a **draft** release with it attached. Install it to check it, edit the notes, then click **Publish**.
+
+**Releasing the Mac version.** Version 0.1.0 is for Windows only, because the Mac app is still being tested. To add it: in `build.yml`, build Mac for tags too and require the `.dmg` in the `release` job. Put the Mac button and steps back in `site/index.html` and the test in `tests/test_site.py` (all four are in the git history from before v0.1.0), and take "coming soon" out of `README.md`.
 
 **GitHub Actions minutes.** On a private repo, Windows minutes count about 2× and Mac minutes about 10× against the free allowance. The workflows are set up to spend as little as possible:
 
 - `tests.yml` runs the unit tests on Linux for each pull request and push to `main`, and skips changes that only touch Markdown files.
-- `build.yml` builds Windows only for pull requests. Mac is built only for tags, or from **Run workflow** with "Also build the Mac app" ticked.
+- `build.yml` builds Windows only for pull requests. Mac is built only from **Run workflow** with "Also build the Mac app" ticked.
 - Newer pushes to a pull request cancel older runs.
 - Every job has a time limit.
 - pip downloads are cached.
